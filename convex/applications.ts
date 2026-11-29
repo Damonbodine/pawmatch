@@ -1,5 +1,6 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
+import { getActiveUser, isStaffOrAdmin, canManageShelter, canAccessApplication, assignedShelterIds } from "./authHelpers";
 
 export const create = mutation({
   args: {
@@ -23,10 +24,7 @@ export const create = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) throw new Error("Not authenticated");
 
     // Check animal exists and is available
@@ -100,9 +98,13 @@ export const getById = query({
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return null;
+    const currentUser = await getActiveUser(ctx);
+    if (!currentUser) return null;
 
     const application = await ctx.db.get(args.applicationId);
     if (!application) return null;
+    // Only the applicant, staff of the animal's shelter, or an Admin
+    if (!(await canAccessApplication(ctx, currentUser, application))) return null;
 
     const applicant = await ctx.db.get(application.applicantId);
     const animal = await ctx.db.get(application.animalId);
@@ -120,6 +122,10 @@ export const listByAnimal = query({
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
+    const currentUser = await getActiveUser(ctx);
+    if (!currentUser) return [];
+    const animal = await ctx.db.get(args.animalId);
+    if (!animal || !(await canManageShelter(ctx, currentUser, animal.shelterId))) return [];
 
     const applications = await ctx.db
       .query("applications")
@@ -149,13 +155,12 @@ export const listByUser = query({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) return [];
 
     const targetUserId = args.userId ?? currentUser._id;
+    // Adopters (and staff) only list their own applications; Admins can list anyone's
+    if (targetUserId !== currentUser._id && currentUser.role !== "Admin") return [];
 
     const applications = await ctx.db
       .query("applications")
@@ -184,6 +189,9 @@ export const listByStatus = query({
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
+    const currentUser = await getActiveUser(ctx);
+    if (!currentUser || !isStaffOrAdmin(currentUser)) return [];
+    if (args.shelterId && !(await canManageShelter(ctx, currentUser, args.shelterId))) return [];
 
     const applications = await ctx.db
       .query("applications")
@@ -192,6 +200,16 @@ export const listByStatus = query({
       .collect();
 
     let filtered = applications;
+    // Staff only see applications for animals at shelters they're assigned to
+    if (currentUser.role === "ShelterStaff" && !args.shelterId) {
+      const shelterIds = await assignedShelterIds(ctx, currentUser);
+      const scoped = [];
+      for (const app of applications) {
+        const animal = await ctx.db.get(app.animalId);
+        if (animal && shelterIds.has(animal.shelterId)) scoped.push(app);
+      }
+      filtered = scoped;
+    }
     if (args.shelterId) {
       const shelterAnimals = await ctx.db
         .query("animals")
@@ -220,10 +238,7 @@ export const approve = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) throw new Error("Not authenticated");
     if (currentUser.role !== "Admin" && currentUser.role !== "ShelterStaff") {
       throw new Error("Forbidden: Admin or staff access required");
@@ -231,6 +246,10 @@ export const approve = mutation({
 
     const application = await ctx.db.get(args.applicationId);
     if (!application) throw new Error("Application not found");
+    const reviewedAnimal = await ctx.db.get(application.animalId);
+    if (!reviewedAnimal || !(await canManageShelter(ctx, currentUser, reviewedAnimal.shelterId))) {
+      throw new Error("Forbidden: Not assigned to this shelter");
+    }
 
     if (application.status !== "Submitted" && application.status !== "UnderReview") {
       throw new Error("Invalid status transition. Only Submitted or UnderReview applications can be approved.");
@@ -314,10 +333,7 @@ export const reject = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) throw new Error("Not authenticated");
     if (currentUser.role !== "Admin" && currentUser.role !== "ShelterStaff") {
       throw new Error("Forbidden: Admin or staff access required");
@@ -325,6 +341,10 @@ export const reject = mutation({
 
     const application = await ctx.db.get(args.applicationId);
     if (!application) throw new Error("Application not found");
+    const reviewedAnimal = await ctx.db.get(application.animalId);
+    if (!reviewedAnimal || !(await canManageShelter(ctx, currentUser, reviewedAnimal.shelterId))) {
+      throw new Error("Forbidden: Not assigned to this shelter");
+    }
 
     if (application.status !== "Submitted" && application.status !== "UnderReview") {
       throw new Error("Invalid status transition. Only Submitted or UnderReview applications can be rejected.");
@@ -380,10 +400,7 @@ export const withdraw = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) throw new Error("Not authenticated");
 
     const application = await ctx.db.get(args.applicationId);

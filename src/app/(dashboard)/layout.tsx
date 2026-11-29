@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useRef } from "react";
-import { useUser } from "@clerk/nextjs";
+import { useUser, UserButton } from "@clerk/nextjs";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { DemoMode } from "@/components/demo-mode";
@@ -30,6 +30,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <div className="flex flex-col items-center gap-3">
           <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
           <p className="text-sm text-muted-foreground">Setting up your account...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Deactivated by an Admin: no data until they're re-activated.
+  if (convexUser && !convexUser.isActive) {
+    return (
+      <div className="flex min-h-screen items-center justify-center p-6">
+        <div className="flex max-w-sm flex-col items-center gap-4 text-center">
+          <p className="text-base font-semibold">Waiting for access</p>
+          <p className="text-sm text-muted-foreground">
+            Your account is not active right now. An Admin needs to activate it on the Users page.
+          </p>
+          <UserButton />
         </div>
       </div>
     );

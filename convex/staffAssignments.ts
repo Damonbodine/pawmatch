@@ -1,5 +1,6 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
+import { getActiveUser, canManageShelter } from "./authHelpers";
 
 export const create = mutation({
   args: {
@@ -11,10 +12,7 @@ export const create = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser || currentUser.role !== "Admin") {
       throw new Error("Forbidden: Admin access required");
     }
@@ -68,6 +66,9 @@ export const listByShelter = query({
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
+    // Staff lists include people's contact details: Admins and that shelter's staff only
+    const currentUser = await getActiveUser(ctx);
+    if (!currentUser || !(await canManageShelter(ctx, currentUser, args.shelterId))) return [];
 
     const assignments = await ctx.db
       .query("staffAssignments")
@@ -88,6 +89,9 @@ export const listByUser = query({
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
+    const currentUser = await getActiveUser(ctx);
+    if (!currentUser) return [];
+    if (args.userId !== currentUser._id && currentUser.role !== "Admin") return [];
 
     const assignments = await ctx.db
       .query("staffAssignments")
@@ -109,10 +113,7 @@ export const remove = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser || currentUser.role !== "Admin") {
       throw new Error("Forbidden: Admin access required");
     }

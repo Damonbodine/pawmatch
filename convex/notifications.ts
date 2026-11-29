@@ -1,7 +1,10 @@
-import { query, mutation } from "./_generated/server";
+import { query, mutation, internalMutation } from "./_generated/server";
 import { v } from "convex/values";
+import { getActiveUser } from "./authHelpers";
 
-export const create = mutation({
+// Internal: notifications are created by the server (applications, messages).
+// A public version let any signed-in user send any user a notification with any link.
+export const create = internalMutation({
   args: {
     userId: v.id("users"),
     type: v.union(v.literal("ApplicationSubmitted"), v.literal("ApplicationStatusChanged"), v.literal("NewMessage"), v.literal("AnimalStatusChanged"), v.literal("SystemAlert")),
@@ -10,9 +13,6 @@ export const create = mutation({
     link: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new Error("Not authenticated");
-
     return await ctx.db.insert("notifications", {
       ...args,
       isRead: false,
@@ -27,10 +27,7 @@ export const listByUser = query({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) return [];
 
     if (args.unreadOnly) {
@@ -57,8 +54,10 @@ export const markRead = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
+    const currentUser = await getActiveUser(ctx);
+    if (!currentUser) throw new Error("Not authenticated");
     const notification = await ctx.db.get(args.notificationId);
-    if (!notification) throw new Error("Notification not found");
+    if (!notification || notification.userId !== currentUser._id) throw new Error("Notification not found");
 
     await ctx.db.patch(args.notificationId, { isRead: true });
   },
@@ -70,10 +69,7 @@ export const markAllRead = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) throw new Error("Not authenticated");
 
     const unread = await ctx.db
@@ -95,10 +91,7 @@ export const getUnreadCount = query({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return 0;
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) return 0;
 
     const unread = await ctx.db

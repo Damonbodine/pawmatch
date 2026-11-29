@@ -19,6 +19,8 @@ interface AnimalDetailViewProps {
 
 export function AnimalDetailView({ animalId }: AnimalDetailViewProps) {
   const animal = useQuery(api.animals.getById, { animalId });
+  const currentUser = useQuery(api.users.getCurrentUser);
+  const isStaff = !!currentUser && currentUser.isActive && (currentUser.role === "Admin" || currentUser.role === "ShelterStaff");
   const searchParams = useSearchParams();
 
   if (animal === undefined) {
@@ -129,6 +131,7 @@ export function AnimalDetailView({ animalId }: AnimalDetailViewProps) {
         </div>
       )}
 
+      {isStaff && (
       <AnimalBioWriter
         animalData={{
           name: animal.name,
@@ -146,7 +149,9 @@ export function AnimalDetailView({ animalId }: AnimalDetailViewProps) {
           goodWithCats: animal.goodWithCats,
         }}
       />
+      )}
 
+      {isStaff && (
       <BehavioralAssessment
         animalData={{
           name: animal.name,
@@ -163,6 +168,7 @@ export function AnimalDetailView({ animalId }: AnimalDetailViewProps) {
           specialNeeds: animal.specialNeeds,
         }}
       />
+      )}
     </div>
   );
 }

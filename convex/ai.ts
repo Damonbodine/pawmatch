@@ -1,5 +1,18 @@
-import { action } from "./_generated/server";
+import { action, type ActionCtx } from "./_generated/server";
 import { v } from "convex/values";
+import { api } from "./_generated/api";
+
+// Checked before any AI call. Adopters may only use the personal statement
+// helper on their own application; everything else is for shelter staff/Admins.
+async function requireCaller(ctx: ActionCtx, staffOnly: boolean): Promise<void> {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) throw new Error("Not authenticated");
+  const user = await ctx.runQuery(api.users.getCurrentUser, {});
+  if (!user || !user.isActive) throw new Error("Not authenticated");
+  if (staffOnly && user.role !== "Admin" && user.role !== "ShelterStaff") {
+    throw new Error("Forbidden: Admin or staff access required");
+  }
+}
 
 const PROMPTS: Record<string, string> = {
   animalDescription:
@@ -27,11 +40,12 @@ export const generate = action({
     fieldName: v.string(),
     context: v.any(),
   },
-  handler: async (_ctx, args) => {
+  handler: async (ctx, args) => {
     const systemPrompt = PROMPTS[args.fieldName];
     if (!systemPrompt) {
       throw new Error(`Unknown field name: ${args.fieldName}`);
     }
+    await requireCaller(ctx, args.fieldName !== "personalStatement");
 
     const apiKey = process.env.OPENROUTER_API_KEY;
     if (!apiKey) {
@@ -52,7 +66,7 @@ export const generate = action({
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: "nvidia/nemotron-3-super-120b-a12b:free",
+          model: process.env.OPENROUTER_MODEL ?? "nvidia/nemotron-3-super-120b-a12b:free",
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: userMessage },
@@ -87,7 +101,7 @@ async function callOpenRouter(systemPrompt: string, userMessage: string): Promis
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "nvidia/nemotron-3-super-120b-a12b:free",
+        model: process.env.OPENROUTER_MODEL ?? "nvidia/nemotron-3-super-120b-a12b:free",
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: userMessage },
@@ -111,7 +125,8 @@ export const scoreAdoptionMatch = action({
     animalData: v.any(),
     applicantData: v.any(),
   },
-  handler: async (_ctx, args) => {
+  handler: async (ctx, args) => {
+    await requireCaller(ctx, true);
     const prompt = PROMPTS.adoptionMatchScore;
     const userMessage = JSON.stringify(
       { animal: args.animalData, applicant: args.applicantData },
@@ -132,7 +147,8 @@ export const generateAnimalBio = action({
     animalData: v.any(),
     tone: v.union(v.literal("heartwarming"), v.literal("playful"), v.literal("dignified")),
   },
-  handler: async (_ctx, args) => {
+  handler: async (ctx, args) => {
+    await requireCaller(ctx, true);
     const prompt = PROMPTS.animalBio.replace("{tone}", args.tone);
     const userMessage = JSON.stringify(args.animalData, null, 2);
     return await callOpenRouter(prompt, userMessage);
@@ -143,7 +159,8 @@ export const generateBehavioralAssessment = action({
   args: {
     animalData: v.any(),
   },
-  handler: async (_ctx, args) => {
+  handler: async (ctx, args) => {
+    await requireCaller(ctx, true);
     const prompt = PROMPTS.behavioralAssessment;
     const userMessage = JSON.stringify(args.animalData, null, 2);
     const result = await callOpenRouter(prompt, userMessage);
@@ -165,7 +182,8 @@ export const generateFollowUpEmail = action({
     animalData: v.any(),
     applicantData: v.any(),
   },
-  handler: async (_ctx, args) => {
+  handler: async (ctx, args) => {
+    await requireCaller(ctx, true);
     const prompt = PROMPTS.followUpEmail;
     const userMessage = JSON.stringify(
       { animal: args.animalData, adopter: args.applicantData },

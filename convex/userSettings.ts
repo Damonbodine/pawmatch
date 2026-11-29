@@ -1,5 +1,6 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
+import { getActiveUser } from "./authHelpers";
 
 export const get = query({
   args: {},
@@ -7,10 +8,7 @@ export const get = query({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return null;
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) return null;
 
     return await ctx.db
@@ -32,10 +30,7 @@ export const upsert = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) throw new Error("Not authenticated");
 
     const existing = await ctx.db

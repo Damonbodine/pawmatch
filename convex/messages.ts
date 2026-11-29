@@ -1,5 +1,6 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
+import { getActiveUser, canAccessApplication } from "./authHelpers";
 
 export const send = mutation({
   args: {
@@ -10,14 +11,14 @@ export const send = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) throw new Error("Not authenticated");
 
     const application = await ctx.db.get(args.applicationId);
     if (!application) throw new Error("Application not found");
+    if (!(await canAccessApplication(ctx, currentUser, application))) {
+      throw new Error("Forbidden: Not your application");
+    }
 
     const messageId = await ctx.db.insert("messages", {
       applicationId: args.applicationId,
@@ -71,6 +72,10 @@ export const listByApplication = query({
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
+    const currentUser = await getActiveUser(ctx);
+    if (!currentUser) return [];
+    const application = await ctx.db.get(args.applicationId);
+    if (!application || !(await canAccessApplication(ctx, currentUser, application))) return [];
 
     const messages = await ctx.db
       .query("messages")
@@ -93,8 +98,14 @@ export const markRead = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
+    const currentUser = await getActiveUser(ctx);
+    if (!currentUser) throw new Error("Not authenticated");
     const message = await ctx.db.get(args.messageId);
     if (!message) throw new Error("Message not found");
+    const application = await ctx.db.get(message.applicationId);
+    if (!application || !(await canAccessApplication(ctx, currentUser, application))) {
+      throw new Error("Message not found");
+    }
 
     await ctx.db.patch(args.messageId, { isRead: true });
   },
@@ -106,10 +117,7 @@ export const getUnreadCount = query({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return 0;
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) return 0;
 
     // Get all applications where user is the applicant

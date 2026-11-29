@@ -1,5 +1,6 @@
 import { query } from "./_generated/server";
 import { v } from "convex/values";
+import { getActiveUser, canManageShelter } from "./authHelpers";
 
 export const adminStats = query({
   args: {},
@@ -7,10 +8,7 @@ export const adminStats = query({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return null;
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser || currentUser.role !== "Admin") {
       return null;
     }
@@ -60,6 +58,8 @@ export const shelterStats = query({
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return null;
+    const currentUser = await getActiveUser(ctx);
+    if (!currentUser || !(await canManageShelter(ctx, currentUser, args.shelterId))) return null;
 
     const shelter = await ctx.db.get(args.shelterId);
     if (!shelter) throw new Error("Shelter not found");
@@ -110,10 +110,7 @@ export const adopterStats = query({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return null;
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) return null;
 
     const applications = await ctx.db
