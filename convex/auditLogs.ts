@@ -1,5 +1,6 @@
 import { query } from "./_generated/server";
 import { v } from "convex/values";
+import { getActiveUser } from "./authHelpers";
 
 export const list = query({
   args: {
@@ -11,10 +12,7 @@ export const list = query({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser || currentUser.role !== "Admin") {
       return [];
     }

@@ -1,5 +1,6 @@
 import { query, mutation } from "./_generated/server";
 import { v } from "convex/values";
+import { getActiveUser, canManageShelter } from "./authHelpers";
 
 export const create = mutation({
   args: {
@@ -15,10 +16,7 @@ export const create = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) throw new Error("Not authenticated");
     if (currentUser.role !== "Admin" && currentUser.role !== "ShelterStaff") {
       throw new Error("Forbidden: Admin or staff access required");
@@ -26,6 +24,9 @@ export const create = mutation({
 
     const animal = await ctx.db.get(args.animalId);
     if (!animal) throw new Error("Animal not found");
+    if (!(await canManageShelter(ctx, currentUser, animal.shelterId))) {
+      throw new Error("Forbidden: Not assigned to this shelter");
+    }
 
     const recordId = await ctx.db.insert("animalMedicalRecords", {
       ...args,
@@ -51,6 +52,11 @@ export const listByAnimal = query({
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
+    // Medical history is for shelter staff (and Admins), not adopters
+    const currentUser = await getActiveUser(ctx);
+    if (!currentUser) return [];
+    const animal = await ctx.db.get(args.animalId);
+    if (!animal || !(await canManageShelter(ctx, currentUser, animal.shelterId))) return [];
 
     return await ctx.db
       .query("animalMedicalRecords")
@@ -72,10 +78,7 @@ export const update = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) throw new Error("Not authenticated");
     if (currentUser.role !== "Admin" && currentUser.role !== "ShelterStaff") {
       throw new Error("Forbidden: Admin or staff access required");
@@ -83,6 +86,10 @@ export const update = mutation({
 
     const record = await ctx.db.get(args.recordId);
     if (!record) throw new Error("Medical record not found");
+    const recordAnimal = await ctx.db.get(record.animalId);
+    if (!recordAnimal || !(await canManageShelter(ctx, currentUser, recordAnimal.shelterId))) {
+      throw new Error("Forbidden: Not assigned to this shelter");
+    }
 
     const { recordId, ...fields } = args;
     const updates: Record<string, unknown> = {};
@@ -109,10 +116,7 @@ export const remove = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not authenticated");
 
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
-      .first();
+    const currentUser = await getActiveUser(ctx);
     if (!currentUser) throw new Error("Not authenticated");
     if (currentUser.role !== "Admin" && currentUser.role !== "ShelterStaff") {
       throw new Error("Forbidden: Admin or staff access required");
@@ -120,6 +124,10 @@ export const remove = mutation({
 
     const record = await ctx.db.get(args.recordId);
     if (!record) throw new Error("Medical record not found");
+    const recordAnimal = await ctx.db.get(record.animalId);
+    if (!recordAnimal || !(await canManageShelter(ctx, currentUser, recordAnimal.shelterId))) {
+      throw new Error("Forbidden: Not assigned to this shelter");
+    }
 
     await ctx.db.delete(args.recordId);
 
